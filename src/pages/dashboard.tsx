@@ -1,4 +1,5 @@
-// src/pages/dashboard.tsx
+// src/pages/dashboard.tsx (DEFINITIVE CORRECTED VERSION)
+
 import { getSession, signOut } from 'next-auth/react';
 import type { GetServerSidePropsContext, InferGetServerSidePropsType } from 'next';
 import { useState, useEffect } from 'react';
@@ -19,10 +20,13 @@ export default function DashboardPage({ user }: InferGetServerSidePropsType<type
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [vaultItems, setVaultItems] = useState<APIVaultItem[]>([]);
   const [decryptedItems, setDecryptedItems] = useState<APIVaultItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false); // Only true for item fetching
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<APIVaultItem | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+
+  // NEW STATE: Reliably track if the password check has been set up
+  const [hasPasswordCheck, setHasPasswordCheck] = useState<boolean | null>(null);
 
   const fetchVaultItems = async () => {
     setIsLoading(true);
@@ -35,33 +39,49 @@ export default function DashboardPage({ user }: InferGetServerSidePropsType<type
     } catch (error) { console.error("Failed to fetch vault items:", error); } 
     finally { setIsLoading(false); }
   };
-
-  useEffect(() => { fetchVaultItems(); }, []);
+  
+  // This useEffect now runs only once when the vault is unlocked
+  useEffect(() => {
+    if (isUnlocked) {
+      fetchVaultItems();
+    }
+  }, [isUnlocked]);
 
   useEffect(() => {
     if (isUnlocked && masterPassword) {
-      const decrypted = vaultItems.map(item => ({
-        ...item,
-        password: decrypt(item.encryptedPassword!, masterPassword)
-      }));
-      setDecryptedItems(decrypted);
+      try {
+        const decrypted = vaultItems.map(item => ({
+          ...item,
+          password: decrypt(item.encryptedPassword!, masterPassword)
+        }));
+        setDecryptedItems(decrypted);
+      } catch(e) {
+        // This catch is a fallback, the main check is in handleUnlock
+        alert('Decryption failed. The master password may be incorrect.');
+        setIsUnlocked(false);
+      }
     }
   }, [isUnlocked, masterPassword, vaultItems]);
 
   const handleUnlock = async () => {
     if (!masterPassword) return alert("Please enter your master password.");
+    
     try {
       const res = await fetch('/api/user/check');
-      const { passwordCheck } = await res.json();
-
-      // If there's no check phrase, it means the user has no items yet.
-      // We can let them in to add their first item.
-      if (!passwordCheck) {
-        setIsUnlocked(true);
-        return;
-      }
+      if (!res.ok) throw new Error('Could not connect to the server to verify password.');
       
-      // Try to decrypt the check phrase. If it matches, the password is correct.
+      const { passwordCheck } = await res.json();
+      
+      // Store whether the check exists
+      setHasPasswordCheck(!!passwordCheck);
+
+      // Scenario 1: User has no items yet (no password check is stored in DB). Unlock to allow first entry.
+      if (!passwordCheck) {
+  alert("Vault has not been initialized with a master password. Please add your first item to set it up.");
+  return;
+}
+      
+      // Scenario 2: User has items. They MUST pass the decryption check.
       if (decrypt(passwordCheck, masterPassword) === CHECK_PHRASE) {
         setIsUnlocked(true);
       } else {
@@ -82,8 +102,8 @@ export default function DashboardPage({ user }: InferGetServerSidePropsType<type
     };
     delete payload.password;
 
-    // If this is the user's FIRST ever item, create and add the check phrase.
-    if (vaultItems.length === 0) {
+    // Use the reliable state to check if this is the first item
+    if (!hasPasswordCheck) {
       payload.passwordCheck = encrypt(CHECK_PHRASE, masterPassword);
     }
 
@@ -92,13 +112,18 @@ export default function DashboardPage({ user }: InferGetServerSidePropsType<type
     try {
       const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       if (response.ok) {
+        // After saving, update the password check status and re-fetch items
+        setHasPasswordCheck(true);
         fetchVaultItems();
         setIsModalOpen(false);
         setEditingItem(null);
-      } else throw new Error('Failed to save item.');
+      } else {
+        const errorData = await response.json();
+        throw new Error(errorData.message || 'Failed to save item.');
+      }
     } catch (error) {
       console.error(error);
-      alert("Error saving item.");
+      alert(`Error saving item: ${error.message}`);
     }
   };
   
@@ -122,7 +147,6 @@ export default function DashboardPage({ user }: InferGetServerSidePropsType<type
 
   return (
     <div className="min-h-screen bg-gray-900 text-white">
-      {/* Header remains the same */}
       <header className="bg-gray-800 shadow-md">
         <nav className="container mx-auto px-6 py-4 flex justify-between items-center">
           <h1 className="text-xl font-bold">Secure Vault</h1>
@@ -136,7 +160,6 @@ export default function DashboardPage({ user }: InferGetServerSidePropsType<type
       <main className="container mx-auto px-6 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <section><PasswordGenerator /></section>
-          {/* The vault section's JSX remains the same */}
           <section className="bg-gray-800 p-6 rounded-lg flex flex-col">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl font-bold">Your Vault</h2>

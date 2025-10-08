@@ -1,10 +1,9 @@
-// src/models/User.ts
 import mongoose, { Schema, models, Model } from 'mongoose';
 
 export interface IUser extends Document {
   email: string;
   password?: string;
-  passwordCheck?: string; // NEW: Field to store the encrypted check phrase
+  passwordCheck?: string;
 }
 
 const UserSchema: Schema = new Schema({
@@ -17,7 +16,6 @@ const UserSchema: Schema = new Schema({
     type: String,
     required: [true, 'Please provide a password.'],
   },
-  // Add the new field to the schema
   passwordCheck: {
     type: String,
   },
